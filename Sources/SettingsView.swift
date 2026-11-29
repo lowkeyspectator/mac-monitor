@@ -8,6 +8,8 @@ struct SettingsView: View {
             MenuBarSettings().tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
             WidgetSettings().tabItem { Label("Widget", systemImage: "widget.small") }
             AlertSettings().tabItem { Label("Alerts", systemImage: "bell.badge") }
+            CleanupSettings().environmentObject(CleanupModel.shared)
+                .tabItem { Label("Cleanup", systemImage: "sparkles") }
         }
         .frame(width: 480)
     }
@@ -15,6 +17,7 @@ struct SettingsView: View {
 
 struct GeneralSettings: View {
     @AppStorage("interval") private var interval = 1.0
+    @AppStorage("watch.enabled") private var watchEnabled = true
     @StateObject private var launchAtLogin = Box(SMAppService.mainApp.status == .enabled)
     @StateObject private var loginMessage = Box<String?>(nil)
 
@@ -34,6 +37,12 @@ struct GeneralSettings: View {
                 }
             }
             Section {
+                Toggle("Show Insights", isOn: $watchEnabled)
+            } footer: {
+                Text("Checks once a minute for long-running, orphaned or steadily growing processes, and lists listening ports.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
                 LabeledContent("Source") {
                     Link("github.com/lowkeyspectator/mac-monitor",
@@ -42,12 +51,14 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 260)
+        .frame(height: 350)
     }
 
     private func setLaunchAtLogin(_ on: Bool) {
         // Ignore changes that already match the system state, including the revert below
         // after a failure, so a failed register() isn't followed by a spurious unregister().
+        // Tests record the request instead of changing the user's login items.
+        if Env.isTest { Shell.run("login-item", [on ? "register" : "unregister"]); return }
         let status = SMAppService.mainApp.status
         guard on != (status == .enabled || status == .requiresApproval) else { return }
         do {
@@ -176,6 +187,9 @@ struct AlertSettings: View {
     @AppStorage("alerts.battery") private var battery = false
     @AppStorage("alerts.batteryLimit") private var batteryLimit = 0.2
     @AppStorage("alerts.thermal") private var thermal = false
+    @AppStorage("alerts.longRunning") private var longRunning = false
+    @AppStorage("alerts.memoryGrowth") private var memoryGrowth = false
+    @AppStorage("watch.enabled") private var watchEnabled = true
     @StateObject private var message = Box<String?>(nil)
 
     var body: some View {
@@ -214,6 +228,10 @@ struct AlertSettings: View {
                     }
                 }
                 Toggle("Mac running hot", isOn: $thermal)
+                if watchEnabled {
+                    Toggle("Long-running processes", isOn: $longRunning)
+                    Toggle("A process that keeps using more memory", isOn: $memoryGrowth)
+                }
             } header: {
                 Text("Notify me about")
             } footer: {
@@ -236,8 +254,8 @@ struct AlertSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 470)
-        .onChange(of: [cpu, memory, disk, battery, thermal]) { _, on in
+        .frame(height: 540)
+        .onChange(of: [cpu, memory, disk, battery, thermal, longRunning, memoryGrowth]) { _, on in
             if on.contains(true) { AlertEngine.shared.requestPermission { message.value = $0 } }
         }
     }

@@ -109,14 +109,17 @@ func pressureColor(_ p: Int) -> Color { p >= 4 ? .red : p >= 2 ? .yellow : .gree
 struct UsagePanel: View {
     @EnvironmentObject var m: Monitor
     let prefix: String
+    @AppStorage("watch.enabled") private var watchEnabled = true
     var body: some View {
         VStack(spacing: 8) {
             ForEach(m.panelMetrics) { MetricCard(metric: $0, prefix: prefix) }
+            if watchEnabled { InsightsCard(prefix: prefix).environmentObject(ProcessWatch.shared) }
         }
     }
 
     static func setAll(_ expanded: Bool, prefix: String) {
         for m in Metric.allCases { UserDefaults.standard.set(expanded, forKey: "\(prefix).\(m.rawValue)") }
+        UserDefaults.standard.set(expanded, forKey: "\(prefix).insights")
     }
 }
 
@@ -328,6 +331,7 @@ struct MetricCard: View {
                     UsageBar(value: v.fraction, tint: v.fraction > 0.9 ? .red : metric.tint).frame(height: 5)
                 }
             }
+            ReclaimableRow()
         }
     }
 
@@ -718,6 +722,7 @@ private struct HeightKey: PreferenceKey {
 var screenMaxHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 900) - 140 }
 
 func openActivityMonitor() {
+    if Env.isTest { Shell.run("/usr/bin/open", ["-a", "Activity Monitor"]); return }
     NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"),
                                        configuration: .init())
 }

@@ -36,6 +36,20 @@ struct MacMonitorApp: App {
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(!Snapshot.isActive && UserDefaults.standard.bool(forKey: "showWidget") ? .presented : .suppressed)
 
+        Window("Cleanup", id: "cleanup") {
+            CleanupWindow().environmentObject(CleanupModel.shared).environmentObject(ProcessWatch.shared)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+        .defaultLaunchBehavior(.suppressed)
+
+        Window("History", id: "history") {
+            HistoryView().environmentObject(HistoryModel.shared).frame(width: 540).frame(minHeight: 560)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+        .defaultLaunchBehavior(.suppressed)
+
         Settings {
             SettingsView().environmentObject(monitor)
         }
@@ -52,10 +66,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.disableAutomaticTermination("Mac Monitor lives in the menu bar")
         ProcessInfo.processInfo.disableSuddenTermination()
         if Self.showSettingsAtLaunch { showSettings() }
+        _ = ProcessWatch.shared
     }
 
     /// SwiftUI otherwise quits the app when its last window closes — including the menu bar panel,
     /// which closes whenever you click elsewhere. That was the "crash".
+    func applicationWillTerminate(_ notification: Notification) { HistoryModel.shared.flush() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

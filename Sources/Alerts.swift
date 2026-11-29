@@ -8,7 +8,7 @@ final class AlertEngine: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AlertEngine()
 
     enum Kind: String, CaseIterable {
-        case cpu, memory, disk, battery, thermal
+        case cpu, memory, disk, battery, thermal, longRunning, memoryGrowth, reclaimable
     }
 
     private struct State { var since: Date?; var firedAt: Date? }
@@ -18,12 +18,18 @@ final class AlertEngine: NSObject, UNUserNotificationCenterDelegate {
     private let d = UserDefaults.standard
 
     func attach(_ monitor: Monitor) {
-        monitor.onSample = { [weak self] m in self?.evaluate(m) }
-        UNUserNotificationCenter.current().delegate = self
+        monitor.onSample = { [weak self] m in
+            self?.evaluate(m)
+            HistoryModel.shared.record(m)
+        }
+        if !Env.isTest { UNUserNotificationCenter.current().delegate = self }
     }
 
-    private func evaluate(_ m: Monitor) {
-        let now = Date()
+    /// Forgets every alert's state (tests start each case clean).
+    func reset() { states = [:]; cpuSamples = []; posted = [] }
+
+    /// `now` is a parameter so tests can move time forward instead of waiting.
+    func evaluate(_ m: Monitor, now: Date = Date()) {
         let cpuLimit = d.object(forKey: "alerts.cpuLimit") as? Double ?? 0.9
         let cpuFor = d.object(forKey: "alerts.cpuSeconds") as? Double ?? 60
         let pressureLevel = d.object(forKey: "alerts.memoryLevel") as? Int ?? 4
@@ -56,11 +62,36 @@ final class AlertEngine: NSObject, UNUserNotificationCenterDelegate {
               body: "macOS reports a \(m.system.thermalName.lowercased()) thermal state and may slow down to cool off.")
     }
 
+    /// Process Watch calls this after each refresh (about once a minute).
+    func evaluate(watch: ProcessWatch) {
+        let now = Date()
+        let long = watch.flags.filter { [.longRunning, .simulators, .orphan].contains($0.kind) }
+        check(.longRunning, !long.isEmpty, sustain: 0, now: now,
+              title: long.count == 1 ? "\(long.first?.title ?? "A process") has been running a long time"
+                                     : "\(long.count) long-running processes",
+              body: long.prefix(3).map { "\($0.title): \($0.detail)" }.joined(separator: "\n"), every: 86400)
+        let growing = watch.flags.filter { $0.kind == .growing }
+        check(.memoryGrowth, !growing.isEmpty, sustain: 0, now: now,
+              title: "\(growing.first?.title ?? "A process") keeps using more memory",
+              body: growing.prefix(3).map { "\($0.title): \($0.detail)" }.joined(separator: "\n"), every: 6 * 3600)
+    }
+
+    /// The Cleanup model calls this after each scan.
+    func evaluate(cleanup: CleanupModel) {
+        let limitGB = d.object(forKey: "alerts.reclaimableGB") as? Double ?? 10
+        let bytes = cleanup.reclaimable
+        check(.reclaimable, Double(bytes) >= limitGB * 1e9, sustain: 0, now: Date(),
+              title: "\(fmtBytes(bytes)) can be cleaned up",
+              body: "Caches and temporary files that are safe to remove. Open Cleanup in Mac Monitor to review them.",
+              every: 86400)
+    }
+
     private func topProcess(_ m: Monitor) -> String {
         m.topCPU.first.map { " Top process: \($0.name) (\($0.text))." } ?? ""
     }
 
-    private func check(_ kind: Kind, _ active: Bool, sustain: TimeInterval, now: Date, title: String, body: String) {
+    private func check(_ kind: Kind, _ active: Bool, sustain: TimeInterval, now: Date, title: String, body: String,
+                       every: TimeInterval? = nil) {
         guard d.bool(forKey: "alerts.\(kind.rawValue)") else { states[kind] = nil; return }
         var s = states[kind] ?? State()
         if !active {
@@ -69,7 +100,7 @@ final class AlertEngine: NSObject, UNUserNotificationCenterDelegate {
         } else {
             if s.since == nil { s.since = now }
             let held = now.timeIntervalSince(s.since!) >= sustain
-            let cooled = s.firedAt.map { now.timeIntervalSince($0) >= cooldown } ?? true
+            let cooled = s.firedAt.map { now.timeIntervalSince($0) >= (every ?? cooldown) } ?? true
             if held && cooled {
                 s.firedAt = now
                 post(id: kind.rawValue, title: title, body: body)
@@ -78,7 +109,11 @@ final class AlertEngine: NSObject, UNUserNotificationCenterDelegate {
         states[kind] = s
     }
 
+    /// In test mode: every notification that would have been posted.
+    var posted: [(id: String, title: String, body: String)] = []
+
     func post(id: String, title: String, body: String) {
+        if Env.isTest { posted.append((id, title, body)); return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
@@ -89,6 +124,7 @@ final class AlertEngine: NSObject, UNUserNotificationCenterDelegate {
 
     /// Asks for permission. Calls back with an error message, or nil when allowed.
     func requestPermission(_ done: @escaping @MainActor (String?) -> Void) {
+        if Env.isTest { done(nil); return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { granted, error in

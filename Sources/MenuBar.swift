@@ -278,15 +278,31 @@ struct MenuPanel: View {
             FooterButton(title: showWidget ? "Hide Widget" : "Show Widget", symbol: "widget.small") {
                 if showWidget { dismissWindow(id: "widget") } else { openWindow(id: "widget") }
             }
-            FooterButton(title: "Activity Monitor", symbol: "waveform.path.ecg") { openActivityMonitor() }
             Spacer()
+            FooterButton(title: nil, symbol: "waveform.path.ecg") { openActivityMonitor() }
+                .help("Activity Monitor")
+                .accessibilityLabel("Activity Monitor")
+            FooterButton(title: nil, symbol: "sparkles") {
+                NSApp.activate()
+                openWindow(id: "cleanup")
+            }
+            .help("Cleanup…")
+            .accessibilityLabel("Cleanup")
+            FooterButton(title: nil, symbol: "chart.xyaxis.line") {
+                NSApp.activate()
+                openWindow(id: "history")
+            }
+            .help("History…")
+            .accessibilityLabel("History")
             FooterButton(title: nil, symbol: "gearshape") {
                 NSApp.activate()
                 openSettings()
             }
             .help("Settings…")
             .accessibilityLabel("Settings")
-            FooterButton(title: nil, symbol: "power") { NSApp.terminate(nil) }
+            FooterButton(title: nil, symbol: "power") {
+                if Env.isTest { Shell.run("quit", []) } else { NSApp.terminate(nil) }
+            }
                 .help("Quit Mac Monitor")
                 .accessibilityLabel("Quit Mac Monitor")
         }

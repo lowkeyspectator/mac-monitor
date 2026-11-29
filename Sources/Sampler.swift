@@ -511,10 +511,10 @@ private enum Formatters {
 
 func fmtBytes(_ b: UInt64) -> String {
     Formatters.lock.lock(); defer { Formatters.lock.unlock() }
-    return (b >= 1 << 40 ? Formatters.tb : Formatters.gbmb).string(fromByteCount: Int64(b))
+    return (b >= 1 << 40 ? Formatters.tb : Formatters.gbmb).string(fromByteCount: Int64(clamping: b))
 }
 func fmtDisk(_ b: UInt64) -> String {
-    ByteCountFormatter.string(fromByteCount: Int64(b), countStyle: .file)
+    ByteCountFormatter.string(fromByteCount: Int64(clamping: b), countStyle: .file)
 }
 func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 

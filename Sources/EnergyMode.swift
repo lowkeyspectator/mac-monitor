@@ -52,6 +52,8 @@ enum EnergyModeControl {
         let cmd = pmsetSettings()["powermode"] != nil
             ? "/usr/bin/pmset -a powermode \(mode.rawValue)"
             : "/usr/bin/pmset -a lowpowermode \(mode == .low ? 1 : 0)"
+        // Tests record the command instead of showing the administrator prompt.
+        if Env.isTest { Shell.run("/usr/bin/pmset", Array(cmd.split(separator: " ").dropFirst().map(String.init))); return nil }
         var error: NSDictionary?
         NSApp.activate()
         NSAppleScript(source: "do shell script \"\(cmd)\" with administrator privileges")?.executeAndReturnError(&error)

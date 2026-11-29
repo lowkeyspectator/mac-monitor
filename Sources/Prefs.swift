@@ -9,6 +9,11 @@ enum Prefs {
             "mb.storage": true, "mb.network": true, "mb.battery": true,
             "mb.style": MenuStyle.icon.rawValue,
             "interval": 1.0,
+            "watch.enabled": true,        // Process Watch (the Insights card)
+            "watch.longHours": 24.0, "watch.longMB": 200.0,
+            "cleanup.dailyScan": false, "cleanup.downloadsDays": 90, "cleanup.historyDays": 90,
+            "history.enabled": true, "history.range": "day",
+            "alerts.reclaimableGB": 10.0,
         ])
     }
 }

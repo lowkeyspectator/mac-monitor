@@ -3,3 +3,5 @@ MacMonitor.zip
 .build/
 .DS_Store
 *.dSYM/
+MacMonitor.xcodeproj/
+Support/

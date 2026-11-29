@@ -8,9 +8,18 @@ enum Snapshot {
     /// True when launched with --snapshot; the app then shows no menu bar item or widget.
     /// True for the headless developer modes (--snapshot, --dump): no menu bar item, widget or alerts.
     static let isActive = CommandLine.arguments.contains("--snapshot") || CommandLine.arguments.contains("--dump")
+        || !Set(CommandLine.arguments).isDisjoint(with: ["--selftest", "--uitest", "--stress", "--json"])
 
     static func runIfRequested() {
         let args = CommandLine.arguments
+        SelfTest.runIfRequested()       // exits if --selftest was passed
+        if args.contains("--uitest") || args.contains("--stress") {
+            // Not DispatchQueue.main.async: tests spin the run loop, and the main dispatch queue
+            // does not run other blocks while one of its own blocks is still executing.
+            RunLoop.main.perform { MainActor.assumeIsolated { UITest.runIfRequested() } }
+            return
+        }
+        if args.contains("--json") { runJSON(); return }
         if args.contains("--dump") { runDump(); return }
         guard isActive, let i = args.firstIndex(of: "--snapshot") else { return }
         let dir = URL(fileURLWithPath: i + 1 < args.count ? args[i + 1] : ".")
@@ -19,9 +28,34 @@ enum Snapshot {
                 let m = Monitor()
                 monitor = m
                 for k in Metric.allCases { m.setDetailVisible(k, true) }   // fill the per-app lists
+                ProcessWatch.shared.refresh {}                             // and the Insights card
                 // Let a few samples accumulate so graphs have data.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
                     MainActor.assumeIsolated { render(m, to: dir); m.stopStreams(); exit(0) }
+                }
+            }
+        }
+    }
+
+    /// `--json`: prints everything as one JSON object after ~4 s of sampling. Cleanup figures are
+    /// from the last scan; add `--scan` to run a fresh one first.
+    static func runJSON() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let m = Monitor()
+                monitor = m
+                for k in Metric.allCases { m.setDetailVisible(k, true) }
+                let finish: @MainActor () -> Void = {
+                    ProcessWatch.shared.refresh {
+                        print(JSONDump.string(monitor: m, watch: ProcessWatch.shared, cleanup: CleanupModel.shared))
+                        m.stopStreams()
+                        exit(0)
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    MainActor.assumeIsolated {
+                        if CommandLine.arguments.contains("--scan") { CleanupModel.shared.scan(finish) } else { finish() }
+                    }
                 }
             }
         }
@@ -54,9 +88,15 @@ enum Snapshot {
                                              ("disk", m.topDisk), ("net", m.topNetwork), ("energy", m.topEnergy)] {
                             out.append("top.\(name) " + rows.map { "\($0.name)[\($0.pid)]=\($0.text)" }.joined(separator: "; "))
                         }
-                        print(out.joined(separator: "\n"))
-                        m.stopStreams()
-                        exit(0)
+                        ProcessWatch.shared.refresh {
+                            let w = ProcessWatch.shared
+                            out.append("watch.flags \(w.flags.count) memory \(w.flaggedMemory)")
+                            for f in w.flags { out.append("watch.\(f.kind.rawValue) \(f.title): \(f.detail)") }
+                            out.append("watch.ports " + w.ports.map { "\($0.name)[\($0.pid)]:\($0.port)" }.joined(separator: "; "))
+                            print(out.joined(separator: "\n"))
+                            m.stopStreams()
+                            exit(0)
+                        }
                     }
                 }
             }
@@ -96,6 +136,7 @@ enum Snapshot {
         // Leave no snapshot-only keys behind in the user's preferences.
         for prefix in ["snap.collapsed", "snap.expanded"] {
             for k in Metric.allCases { UserDefaults.standard.removeObject(forKey: "\(prefix).\(k.rawValue)") }
+            UserDefaults.standard.removeObject(forKey: "\(prefix).insights")
         }
         print("Snapshots written to \(dir.path)")
     }
